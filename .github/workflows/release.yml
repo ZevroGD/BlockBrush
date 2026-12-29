@@ -1,0 +1,53 @@
+name: Publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version such as 1.0.0 (empty = next patch)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set version
+        env:
+          WANT: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          src = open("blockbrush.py", encoding="utf-8").read()
+          pat = r'("version": \()(\d+), (\d+), (\d+)\)'
+          m = re.search(pat, src)
+          if not m:
+              raise SystemExit("No version found in bl_info")
+          want = os.environ.get("WANT", "").strip().lstrip("v")
+          if not want:
+              want = f"{m[2]}.{m[3]}.{int(m[4]) + 1}"
+          if not re.fullmatch(r"\d+\.\d+\.\d+", want):
+              raise SystemExit("Version must look like 1.2.3")
+          new = re.sub(pat, lambda g: g[1] + want.replace(".", ", ") + ")", src, count=1)
+          open("blockbrush.py", "w", encoding="utf-8").write(new)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"VERSION={want}\n")
+          PY
+      - name: Commit and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Release v$VERSION"
+            git push origin main
+          fi
+          gh release create "v$VERSION" blockbrush.py --target "$(git rev-parse HEAD)" --title "BlockBrush v$VERSION" --generate-notes
